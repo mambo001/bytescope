@@ -1,3 +1,4 @@
+<!DOCTYPE html>
 <!--
   Bytescope — local-first image <-> encrypted text.
   Single self-contained file. No network, no dependencies, no uploads.
@@ -1151,6 +1152,8 @@ Or paste a blob you saved earlier, enter its passphrase, and Decrypt to render i
           loadImg("data:" + mime + ";base64," + b2b64(bytes))
             .then(function (im) {
               state.img = im;
+              // Text on screen belonged to the previous image.
+              text.value = textMeta.textContent = textNote.textContent = "";
               setImage(bytes, mime, im.naturalWidth, im.naturalHeight);
             })
             .catch(function () {
@@ -1374,10 +1377,6 @@ Or paste a blob you saved earlier, enter its passphrase, and Decrypt to render i
           drop.classList.remove("over");
         });
       });
-      drop.addEventListener("drop", function (e) {
-        var f = e.dataTransfer.files[0];
-        if (f) handleFile(f);
-      });
       window.addEventListener("dragover", function (e) {
         e.preventDefault();
       });
@@ -1399,6 +1398,8 @@ Or paste a blob you saved earlier, enter its passphrase, and Decrypt to render i
       $("clearImg").addEventListener("click", function () {
         viewer.classList.remove("show");
         drop.style.display = "flex";
+        pImg.onload = null;
+        pImg.removeAttribute("src");
         state.img = state.bytes = null;
         V.natW = V.natH = 0;
         savePng.disabled = true;
