@@ -799,7 +799,11 @@ Or paste a blob you saved earlier, enter its passphrase, and Decrypt to render i
       "use strict";
 
       var ITER = 600000;
-      var MAGIC = [0x42, 0x53, 0x43, 0x31]; // "BSC1"
+      // Blobs choose their own iteration count, so cap it: a crafted one could
+      // otherwise keep the tab busy for many minutes.
+      var MAX_ITER = 10000000;
+      var MAGIC = [0x42, 0x53, 0x43]; // "BSC", followed by the format digit
+      // "1": header is not authenticated (read only). "2": header is GCM AAD.
 
       var state = { img: null, bytes: null, mime: "image/png", name: "image" };
 
@@ -1189,24 +1193,25 @@ Or paste a blob you saved earlier, enter its passphrase, and Decrypt to render i
         if (!state.bytes || !pass.value || !CRYPTO_OK) return;
         setBusy(encBtn, "Encrypting…");
         var salt = crypto.getRandomValues(new Uint8Array(16)),
-          iv = crypto.getRandomValues(new Uint8Array(12));
+          iv = crypto.getRandomValues(new Uint8Array(12)),
+          head = new Uint8Array(38);
+        head.set(MAGIC, 0);
+        head[3] = 0x32;
+        head[4] = 2;
+        head[5] = codecId(state.mime);
+        new DataView(head.buffer).setUint32(6, ITER, false);
+        head.set(salt, 10);
+        head.set(iv, 26);
         deriveKey(pass.value, salt, ITER)
           .then(function (key) {
             return crypto.subtle.encrypt(
-              { name: "AES-GCM", iv: iv },
+              { name: "AES-GCM", iv: iv, additionalData: head },
               key,
               state.bytes,
             );
           })
           .then(function (ctBuf) {
-            var ct = new Uint8Array(ctBuf),
-              head = new Uint8Array(38);
-            head.set(MAGIC, 0);
-            head[4] = 1;
-            head[5] = codecId(state.mime);
-            new DataView(head.buffer).setUint32(6, ITER, false);
-            head.set(salt, 10);
-            head.set(iv, 26);
+            var ct = new Uint8Array(ctBuf);
             var out = new Uint8Array(38 + ct.length);
             out.set(head, 0);
             out.set(ct, 38);
@@ -1252,7 +1257,7 @@ Or paste a blob you saved earlier, enter its passphrase, and Decrypt to render i
           all[0] != MAGIC[0] ||
           all[1] != MAGIC[1] ||
           all[2] != MAGIC[2] ||
-          all[3] != MAGIC[3]
+          (all[3] != 0x31 && all[3] != 0x32)
         ) {
           textNote.className = "note err";
           textNote.textContent = "Not a Bytescope encrypted blob.";
@@ -1263,18 +1268,25 @@ Or paste a blob you saved earlier, enter its passphrase, and Decrypt to render i
             0,
             false,
           );
+        if (iters < 1 || iters > MAX_ITER) {
+          textNote.className = "note err";
+          textNote.textContent = "This blob's header is damaged or unsafe.";
+          return;
+        }
         var salt = all.slice(10, 26),
           iv = all.slice(26, 38),
           ct = all.slice(38);
         setBusy(decBtn, "Decrypting…");
         deriveKey(pass.value, salt, iters)
           .then(function (key) {
-            return crypto.subtle.decrypt({ name: "AES-GCM", iv: iv }, key, ct);
+            var alg = { name: "AES-GCM", iv: iv };
+            if (all[3] === 0x32) alg.additionalData = all.slice(0, 38);
+            return crypto.subtle.decrypt(alg, key, ct);
           })
           .then(function (plainBuf) {
             var bytes = new Uint8Array(plainBuf),
               mime =
-                mimeForId(codecB) || sniff(bytes) || "application/octet-stream";
+                sniff(bytes) || mimeForId(codecB) || "application/octet-stream";
             return loadImg("data:" + mime + ";base64," + b2b64(bytes))
               .then(function (im) {
                 state.img = im;
@@ -1321,7 +1333,7 @@ Or paste a blob you saved earlier, enter its passphrase, and Decrypt to render i
             b[0] == MAGIC[0] &&
             b[1] == MAGIC[1] &&
             b[2] == MAGIC[2] &&
-            b[3] == MAGIC[3]
+            (b[3] == 0x31 || b[3] == 0x32)
           );
         } catch (e) {
           return false;
